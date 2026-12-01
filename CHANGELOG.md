@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+- Added gateway IDs for all YAML entity platforms and Buspro services.
+- Added independent gateway reloads and sender-IP routing on shared UDP ports.
+- Preserved existing entity IDs on gateway `default` and implicit selection in
+  single-gateway installations.
+- Applied startup retry handling across the YAML platforms and deferred light
+  feedback registration until entities are attached to Home Assistant.
+- Removed the deprecated cloud connection-class constant. The manifest
+  declares the integration's local polling class.
+
 ## 0.2.2 - 2026-10-12
 
 - Fixed intermittent cover setup caused by Home Assistant loading the YAML

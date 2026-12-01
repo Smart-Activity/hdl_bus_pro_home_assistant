@@ -24,7 +24,9 @@ from homeassistant.const import (
 from homeassistant.core import callback
 
 from datetime import timedelta
-from ..buspro import DATA_BUSPRO
+from . import GATEWAY_ID, platform_gateways
+from .const import CONF_GATEWAY
+from .entity import BusproDeviceEntity
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -52,6 +54,7 @@ PLATFORM_SCHEMA = PLATFORM_SCHEMA.extend({
         vol.All(cv.ensure_list, [
             vol.All({
                 vol.Required(CONF_ADDRESS): cv.string,
+                vol.Optional(CONF_GATEWAY): GATEWAY_ID,
                 vol.Required(CONF_NAME): cv.string,
                 vol.Required(CONF_TYPE): vol.In(SENSOR_TYPES),
                 vol.Optional(CONF_DEVICE_CLASS, default=DEFAULT_CONF_DEVICE_CLASS): cv.string,
@@ -62,15 +65,16 @@ PLATFORM_SCHEMA = PLATFORM_SCHEMA.extend({
 
 
 # noinspection PyUnusedLocal
-async def async_setup_platform(hass, config, async_add_entites, discovery_info=None):
+async def async_setup_platform(hass, config, async_add_entities, discovery_info=None):
     """Set up Buspro switch devices."""
     # noinspection PyUnresolvedReferences
     from .pybuspro.devices import Sensor
 
-    hdl = hass.data[DATA_BUSPRO].hdl
+    configs = config[CONF_DEVICES]
+    gateways = platform_gateways(hass, configs)
     devices = []
 
-    for device_config in config[CONF_DEVICES]:
+    for device_config, gateway in zip(configs, gateways):
         address = device_config[CONF_ADDRESS]
         name = device_config[CONF_NAME]
         sensor_type = device_config[CONF_TYPE]
@@ -107,20 +111,20 @@ async def async_setup_platform(hass, config, async_add_entites, discovery_info=N
             _LOGGER.debug("Adding binary sensor '{}' with address {}, sensor type '{}' and device class '{}'".
                             format(name, device_address, sensor_type, device_class))
 
-        sensor = Sensor(hdl, device_address, universal_switch_number=universal_switch_number,
-                        channel_number=channel_number, switch_number=switch_number, name=name)
+        sensor = Sensor(gateway.hdl, device_address, universal_switch_number=universal_switch_number,
+                        channel_number=channel_number, switch_number=switch_number, name=name, auto_start=False)
 
-        devices.append(BusproBinarySensor(hass, sensor, sensor_type, device_class, interval))
+        devices.append(BusproBinarySensor(gateway, sensor, sensor_type, device_class, interval))
 
-    async_add_entites(devices)
+    async_add_entities(devices)
 
 
 # noinspection PyAbstractClass
-class BusproBinarySensor(BinarySensorEntity):
+class BusproBinarySensor(BusproDeviceEntity, BinarySensorEntity):
     """Representation of a Buspro switch."""
 
-    def __init__(self, hass, device, sensor_type, device_class, scan_interval):
-        self._hass = hass
+    def __init__(self, gateway, device, sensor_type, device_class, scan_interval):
+        self.bind_gateway(gateway)
         self._device = device
         self._device_class = device_class
         self._sensor_type = sensor_type
@@ -129,7 +133,6 @@ class BusproBinarySensor(BinarySensorEntity):
         if scan_interval > 0:
             self._should_poll = True
 
-        self.async_register_callbacks()
 
     @callback
     def async_register_callbacks(self):
@@ -140,7 +143,7 @@ class BusproBinarySensor(BinarySensorEntity):
             """Call after device was updated."""
             self.async_write_ha_state()
 
-        self._device.register_device_updated_cb(after_update_callback)
+        self.register_device_callback(self._device, after_update_callback)
 
     @property
     def should_poll(self):
@@ -157,11 +160,6 @@ class BusproBinarySensor(BinarySensorEntity):
         return self._device.name
 
     @property
-    def available(self):
-        """Return True if entity is available."""
-        return self._hass.data[DATA_BUSPRO].connected
-
-    @property
     def device_class(self):
         """Return the class of this sensor."""
         return self._device_class
@@ -169,7 +167,7 @@ class BusproBinarySensor(BinarySensorEntity):
     @property
     def unique_id(self):
         """Return the unique id."""
-        return self._device.device_identifier
+        return self.gateway_unique_id(self._device.device_identifier)
 
     @property
     def is_on(self):

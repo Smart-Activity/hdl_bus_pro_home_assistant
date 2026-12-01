@@ -2,13 +2,10 @@
   "domain": "buspro",
   "name": "HDL Buspro",
   "config_flow": true,
-  "documentation": "https://github.com/eyesoft/home_assistant_buspro",
+  "documentation": "https://github.com/Smart-Activity/hdl_bus_pro_home_assistant",
   "codeowners": [],
   "dependencies": [],
   "requirements": [],
-  "ssdp": [],
-  "zeroconf": [],
-  "homekit": {},
   "version": "0.2.2",
   "iot_class": "local_polling"
 }

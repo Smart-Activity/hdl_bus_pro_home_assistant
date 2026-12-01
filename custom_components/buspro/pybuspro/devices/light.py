@@ -5,7 +5,7 @@ from ..helpers.generics import Generics
 
 
 class Light(Device):
-    def __init__(self, buspro, device_address, channel_number, name="", delay_read_current_state_seconds=0):
+    def __init__(self, buspro, device_address, channel_number, name="", delay_read_current_state_seconds=0, *, auto_start=True):
         super().__init__(buspro, device_address, name)
         # device_address = (subnet_id, device_id, channel_number)
 
@@ -14,7 +14,14 @@ class Light(Device):
         self._channel = channel_number
         self._brightness = 0
         self._previous_brightness = None
+        if auto_start:
+            self.start()
+
+    def start(self):
         self.register_telegram_received_cb(self._telegram_received_cb)
+        self.refresh_status()
+
+    def refresh_status(self):
         self._call_read_current_status_of_channels(run_from_init=True)
 
     def _telegram_received_cb(self, telegram):

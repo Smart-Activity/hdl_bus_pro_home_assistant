@@ -1,3 +1,5 @@
 DOMAIN = "buspro"
 CONF_HOST = "host"
 CONF_PORT = "port"
+CONF_GATEWAY = "gateway"
+DEFAULT_GATEWAY = "default"

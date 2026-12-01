@@ -27,7 +27,9 @@ from homeassistant.const import (
 from homeassistant.core import callback
 
 # from homeassistant.helpers.entity import Entity
-from ..buspro import DATA_BUSPRO
+from . import GATEWAY_ID, platform_gateways
+from .const import CONF_GATEWAY
+from .entity import BusproDeviceEntity
 # noinspection PyUnresolvedReferences
 from .pybuspro.devices.climate import ControlFloorHeatingStatus
 # noinspection PyUnresolvedReferences
@@ -61,6 +63,7 @@ PLATFORM_SCHEMA = PLATFORM_SCHEMA.extend({
         vol.All(cv.ensure_list, [
             vol.All({
                 vol.Required(CONF_ADDRESS): cv.string,
+                vol.Optional(CONF_GATEWAY): GATEWAY_ID,
                 vol.Required(CONF_NAME): cv.string,
                 vol.Optional(CONF_PRESET_MODES, default=[]): vol.All(
                     cv.ensure_list, [vol.In(HA_PRESET_TO_HDL)]
@@ -72,16 +75,17 @@ PLATFORM_SCHEMA = PLATFORM_SCHEMA.extend({
 
 
 # noinspection PyUnusedLocal
-async def async_setup_platform(hass, config, async_add_entites, discovery_info=None):
+async def async_setup_platform(hass, config, async_add_entities, discovery_info=None):
     """Set up Buspro switch devices."""
     # noinspection PyUnresolvedReferences
     from .pybuspro.devices import Climate
     from .pybuspro.devices import Sensor
 
-    hdl = hass.data[DATA_BUSPRO].hdl
+    configs = config[CONF_DEVICES]
+    gateways = platform_gateways(hass, configs)
     devices = []
 
-    for device_config in config[CONF_DEVICES]:
+    for device_config, gateway in zip(configs, gateways):
         address = device_config[CONF_ADDRESS]
         name = device_config[CONF_NAME]
         preset_modes = device_config[CONF_PRESET_MODES]
@@ -91,7 +95,7 @@ async def async_setup_platform(hass, config, async_add_entites, discovery_info=N
 
         _LOGGER.debug("Adding climate '{}' with address {}".format(name, device_address))
 
-        climate = Climate(hdl, device_address, name)
+        climate = Climate(gateway.hdl, device_address, name, auto_start=False)
 
         relay_sensor = None
         relay_address = device_config[CONF_RELAY_ADDRESS]
@@ -99,19 +103,19 @@ async def async_setup_platform(hass, config, async_add_entites, discovery_info=N
             relay_address2 = relay_address.split('.')
             relay_device_address = (int(relay_address2[0]), int(relay_address2[1]))
             relay_channel_number = int(relay_address2[2])
-            relay_sensor = Sensor(hdl, relay_device_address, channel_number=relay_channel_number)
+            relay_sensor = Sensor(gateway.hdl, relay_device_address, channel_number=relay_channel_number, auto_start=False)
 
-        devices.append(BusproClimate(hass, climate, preset_modes, relay_sensor))
+        devices.append(BusproClimate(gateway, climate, preset_modes, relay_sensor))
 
-    async_add_entites(devices)
+    async_add_entities(devices)
 
 
 # noinspection PyAbstractClass
-class BusproClimate(ClimateEntity):
+class BusproClimate(BusproDeviceEntity, ClimateEntity):
     """Representation of a Buspro switch."""
 
-    def __init__(self, hass, device, preset_modes, relay_sensor):
-        self._hass = hass
+    def __init__(self, gateway, device, preset_modes, relay_sensor):
+        self.bind_gateway(gateway)
         self._device = device
         self._target_temperature = self._device.target_temperature
         self._is_on = self._device.is_on
@@ -126,7 +130,11 @@ class BusproClimate(ClimateEntity):
         self._enable_turn_on_off_backwards_compatibility = False
         self._attr_supported_features = ClimateEntityFeature.TARGET_TEMPERATURE | ClimateEntityFeature.PRESET_MODE | ClimateEntityFeature.TURN_OFF | ClimateEntityFeature.TURN_ON
 
-        self.async_register_callbacks()
+
+    def _devices(self):
+        if self._relay_sensor is None:
+            return super()._devices()
+        return (self._device, self._relay_sensor)
 
     async def async_turn_off(self) -> None:
         await self.async_set_hvac_mode(HVACMode.OFF)
@@ -151,7 +159,7 @@ class BusproClimate(ClimateEntity):
                             f"Mode: {self._device.mode}, " \
                             f"TargetTemp: {self._device.target_temperature}")
 
-            if self._hass is not None:
+            if self.hass is not None:
                 self.async_write_ha_state()
 
         async def after_relay_sensor_update_callback(device):
@@ -159,10 +167,10 @@ class BusproClimate(ClimateEntity):
             self._relay_sensor_is_on = device.single_channel_is_on
             self.async_write_ha_state()
 
-        self._device.register_device_updated_cb(after_update_callback)
+        self.register_device_callback(self._device, after_update_callback)
 
         if self._relay_sensor is not None:
-            self._relay_sensor.register_device_updated_cb(after_relay_sensor_update_callback)
+            self.register_device_callback(self._relay_sensor, after_relay_sensor_update_callback)
 
     @property
     def should_poll(self):
@@ -173,11 +181,6 @@ class BusproClimate(ClimateEntity):
     def name(self):
         """Return the display name of this light."""
         return self._device.name
-
-    @property
-    def available(self):
-        """Return True if entity is available."""
-        return self._hass.data[DATA_BUSPRO].connected
 
     @property
     def temperature_unit(self):
@@ -283,7 +286,7 @@ class BusproClimate(ClimateEntity):
     @property
     def unique_id(self):
         """Return the unique id."""
-        return self._device.device_identifier
+        return self.gateway_unique_id(self._device.device_identifier)
 
     async def async_set_temperature(self, **kwargs):
         """Set new target temperature."""

@@ -10,9 +10,10 @@ from homeassistant.components.cover import (
     CoverEntityFeature,
 )
 from homeassistant.const import CONF_DEVICES, CONF_NAME
-from homeassistant.exceptions import PlatformNotReady
 
-from . import DATA_BUSPRO
+from . import GATEWAY_ID, platform_gateways
+from .const import CONF_GATEWAY
+from .entity import BusproGatewayEntity
 from .pybuspro.devices.generic import Generic
 
 _LOGGER = logging.getLogger(__name__)
@@ -24,6 +25,7 @@ COMMAND_CLOSE = 2
 
 DEVICE_SCHEMA = vol.Schema(
     {
+        vol.Optional(CONF_GATEWAY): GATEWAY_ID,
         vol.Required(CONF_NAME): cv.string,
         vol.Optional("open_command", default=COMMAND_OPEN): vol.In((1, 2)),
         vol.Optional("close_command", default=COMMAND_CLOSE): vol.In((1, 2)),
@@ -37,20 +39,11 @@ PLATFORM_SCHEMA = PLATFORM_SCHEMA.extend(
 
 async def async_setup_platform(hass, config, async_add_entities, discovery_info=None):
     """Set up HDL Buspro curtain entities from YAML."""
-    buspro = hass.data.get(DATA_BUSPRO)
-    if (
-        buspro is None
-        or not hasattr(buspro, "hdl")
-        or buspro.hdl is None
-        or not getattr(buspro, "connected", False)
-    ):
-        _LOGGER.info("HDL Buspro is not ready; retrying cover setup later")
-        raise PlatformNotReady("Waiting for the HDL Buspro connection")
-
-    hdl = buspro.hdl
+    configs = config[CONF_DEVICES]
+    gateways = platform_gateways(hass, configs.values())
     entities = []
 
-    for address, device_config in config[CONF_DEVICES].items():
+    for (address, device_config), gateway in zip(configs.items(), gateways):
         parts = address.split(".")
         if len(parts) != 3:
             raise vol.Invalid(
@@ -63,8 +56,7 @@ async def async_setup_platform(hass, config, async_add_entities, discovery_info=
 
         entities.append(
             BusproCover(
-                hass=hass,
-                hdl=hdl,
+                gateway=gateway,
                 device_address=(subnet_id, device_id),
                 curtain_number=curtain_number,
                 name=device_config[CONF_NAME],
@@ -77,7 +69,7 @@ async def async_setup_platform(hass, config, async_add_entities, discovery_info=
     _LOGGER.info("Added %d HDL Buspro cover entities", len(entities))
 
 
-class BusproCover(CoverEntity):
+class BusproCover(BusproGatewayEntity, CoverEntity):
     """Representation of an HDL Buspro curtain."""
 
     _attr_should_poll = False
@@ -89,16 +81,14 @@ class BusproCover(CoverEntity):
 
     def __init__(
         self,
-        hass,
-        hdl,
+        gateway,
         device_address,
         curtain_number,
         name,
         open_command,
         close_command,
     ):
-        self._hass = hass
-        self._hdl = hdl
+        self.bind_gateway(gateway)
         self._device_address = device_address
         self._curtain_number = curtain_number
         self._open_command = open_command
@@ -108,18 +98,13 @@ class BusproCover(CoverEntity):
         # Explicitly initialize the state expected by Home Assistant's
         # CoverEntity base class and expose it as an assumed state.
         self._attr_is_closed = None
-        self._attr_unique_id = (
+        self._attr_unique_id = self.gateway_unique_id(
             f"buspro_cover_{device_address[0]}_{device_address[1]}_{curtain_number}"
         )
 
-    @property
-    def available(self):
-        """Return whether the Buspro connection is active."""
-        return self._hass.data[DATA_BUSPRO].connected
-
     async def _send_command(self, command):
         message = Generic(
-            self._hdl,
+            self._gateway.hdl,
             self._device_address,
             [self._curtain_number, command],
             OPERATE_CODE_CURTAIN_CONTROL,

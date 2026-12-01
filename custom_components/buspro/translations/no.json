@@ -6,12 +6,26 @@
         "description": "Tast inn IP-adresse og portnummer til gateway.",
         "data": {
           "host": "IP-adresse",
+          "port": "Portnummer",
+          "gateway": "Gateway-ID"
+        }
+      },
+      "reconfigure": {
+        "title": "Buspro gateway konfigurasjon",
+        "description": "Tast inn IP-adresse og portnummer til gateway.",
+        "data": {
+          "host": "IP-adresse",
           "port": "Portnummer"
         }
       }
     },
     "error": {
-      "unknown": "En feil oppstod."
+      "unknown": "En feil oppstod.",
+      "gateway_exists": "Gateway-ID-en er allerede i bruk.",
+      "endpoint_exists": "Denne adressen og porten er allerede i bruk."
+    },
+    "abort": {
+      "already_configured": "Gatewayen er allerede konfigurert."
     }
   }
 }

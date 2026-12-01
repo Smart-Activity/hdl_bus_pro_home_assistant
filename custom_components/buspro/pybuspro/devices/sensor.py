@@ -9,7 +9,7 @@ from ..helpers.enums import *
 
 class Sensor(Device):
     def __init__(self, buspro, device_address, universal_switch_number=None, channel_number=None, device=None,
-                 switch_number=None, name="", delay_read_current_state_seconds=0):
+                 switch_number=None, name="", delay_read_current_state_seconds=0, *, auto_start=True):
         super().__init__(buspro, device_address, name)
 
         self._buspro = buspro
@@ -30,7 +30,14 @@ class Sensor(Device):
         self._channel_status = 0
         self._switch_status = 0
 
+        if auto_start:
+            self.start()
+
+    def start(self):
         self.register_telegram_received_cb(self._telegram_received_cb)
+        self.refresh_status()
+
+    def refresh_status(self):
         self._call_read_current_status_of_sensor(run_from_init=True)
 
     def _telegram_received_cb(self, telegram):
@@ -221,4 +228,4 @@ class Sensor(Device):
                 await asyncio.sleep(5)
             await self.read_sensor_status()
 
-        asyncio.ensure_future(read_current_status_of_sensor(), loop=self._buspro.loop)
+        self._schedule(read_current_status_of_sensor())

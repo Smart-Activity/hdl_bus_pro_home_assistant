@@ -6,12 +6,26 @@
         "description": "Enter IP address and port number of the gateway.",
         "data": {
           "host": "Host IP address",
+          "port": "Port number",
+          "gateway": "Gateway ID"
+        }
+      },
+      "reconfigure": {
+        "title": "Buspro gateway configuration",
+        "description": "Enter IP address and port number of the gateway.",
+        "data": {
+          "host": "Host IP address",
           "port": "Port number"
         }
       }
     },
     "error": {
-      "unknown": "An error occured."
+      "unknown": "An error occured.",
+      "gateway_exists": "This gateway ID is already in use.",
+      "endpoint_exists": "This gateway address and port are already in use."
+    },
+    "abort": {
+      "already_configured": "This gateway is already configured."
     }
   }
 }

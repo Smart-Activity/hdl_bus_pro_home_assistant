@@ -42,16 +42,10 @@ class Buspro:
 
         self.callback_all_messages = None
         self._telegram_received_cbs = []
+        self.tasks = set()
+        self.allow_unmatched_sender = lambda: True
 
         self.gateway_address_send_receive = gateway_address_send_receive
-
-    def __del__(self):
-        if self.started:
-            try:
-                task = self.loop.create_task(self.stop())
-                self.loop.run_until_complete(task)
-            except RuntimeError as exp:
-                self.logger.warning("Could not close loop, reason: {}".format(exp))
 
     # noinspection PyUnusedLocal
     async def start(self, state_updater=False):  # , daemon_mode=False):
@@ -74,8 +68,13 @@ class Buspro:
         # await self.network_interface.send_message(b'\0x01')
 
     async def stop(self):
-        await self._stop_network_interface()
         self.started = False
+        tasks = tuple(self.tasks)
+        for task in tasks:
+            task.cancel()
+        await self._stop_network_interface()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
 
     def _callback_all_messages(self, telegram):
         self.telegram_logger.debug(telegram)
@@ -83,7 +82,7 @@ class Buspro:
         if self.callback_all_messages is not None:
             self.callback_all_messages(telegram)
 
-        for telegram_received_cb in self._telegram_received_cbs:
+        for telegram_received_cb in tuple(self._telegram_received_cbs):
             device_address = telegram_received_cb['device_address']
 
             # Sender callback kun for oppgitt kanal

@@ -6,7 +6,7 @@ from ..helpers.enums import *
 
 
 class UniversalSwitch(Device):
-    def __init__(self, buspro, device_address, switch_number, name="", delay_read_current_state_seconds=0):
+    def __init__(self, buspro, device_address, switch_number, name="", delay_read_current_state_seconds=0, *, auto_start=True):
         super().__init__(buspro, device_address, name)
         # device_address = (subnet_id, device_id, switch_number)
 
@@ -14,7 +14,14 @@ class UniversalSwitch(Device):
         self._device_address = device_address
         self._switch_number = switch_number
         self._switch_status = SwitchStatusOnOff.OFF
+        if auto_start:
+            self.start()
+
+    def start(self):
         self.register_telegram_received_cb(self._telegram_received_cb)
+        self.refresh_status()
+
+    def refresh_status(self):
         self._call_read_current_status_of_universal_switch(run_from_init=True)
 
     def _telegram_received_cb(self, telegram):
@@ -71,4 +78,4 @@ class UniversalSwitch(Device):
             read_status_of_universal_switch.switch_number = self._switch_number
             await read_status_of_universal_switch.send()
 
-        asyncio.ensure_future(read_current_state_of_universal_switch(), loop=self._buspro.loop)
+        self._schedule(read_current_state_of_universal_switch())

@@ -1,6 +1,4 @@
-﻿import asyncio
-
-from .control import _ReadStatusOfChannels
+﻿from .control import _ReadStatusOfChannels
 
 
 class Device(object):
@@ -11,16 +9,34 @@ class Device(object):
         self._buspro = buspro
         self._name = name
         self.device_updated_cbs = []
+        self._telegram_callbacks = []
+        self._tasks = set()
 
     @property
     def name(self):
         return self._name
 
     def register_telegram_received_cb(self, telegram_received_cb, postfix=None):
+        self._telegram_callbacks.append((telegram_received_cb, postfix))
         self._buspro.register_telegram_received_device_cb(telegram_received_cb, self._device_address, postfix)
 
     def unregister_telegram_received_cb(self, telegram_received_cb, postfix=None):
+        self._telegram_callbacks.remove((telegram_received_cb, postfix))
         self._buspro.unregister_telegram_received_device_cb(telegram_received_cb, self._device_address, postfix)
+
+    def close(self):
+        """Remove telegram subscriptions and cancel pending device work."""
+        for callback, postfix in tuple(self._telegram_callbacks):
+            self.unregister_telegram_received_cb(callback, postfix)
+        for task in self._tasks:
+            task.cancel()
+
+    def _schedule(self, coro):
+        task = self._buspro.loop.create_task(coro)
+        self._tasks.add(task)
+        self._buspro.tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+        task.add_done_callback(self._buspro.tasks.discard)
 
     def register_device_updated_cb(self, device_updated_cb):
         """Register device updated callback."""
@@ -35,13 +51,14 @@ class Device(object):
             await device_updated_cb(self)
 
     async def _send_telegram(self, telegram):
-        await self._buspro.network_interface.send_telegram(telegram)
+        if self._buspro.started:
+            await self._buspro.network_interface.send_telegram(telegram)
 
     # async def _send_control(self, control):
     #     await self._buspro.network_interface.send_control(control)
 
     def _call_device_updated(self):
-        asyncio.ensure_future(self._device_updated(), loop=self._buspro.loop)
+        self._schedule(self._device_updated())
 
     def _call_read_current_status_of_channels(self, run_from_init=False):
 
@@ -54,4 +71,4 @@ class Device(object):
 
             await read_status_of_channels.send()
 
-        asyncio.ensure_future(read_current_state_of_channels(), loop=self._buspro.loop)
+        self._schedule(read_current_state_of_channels())

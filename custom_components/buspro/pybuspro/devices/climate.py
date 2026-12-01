@@ -18,7 +18,7 @@ class ControlFloorHeatingStatus:
 
 
 class Climate(Device):
-    def __init__(self, buspro, device_address, name=""):
+    def __init__(self, buspro, device_address, name="", *, auto_start=True):
         super().__init__(buspro, device_address, name)
 
         self._buspro = buspro
@@ -33,7 +33,14 @@ class Climate(Device):
         self._night_temperature = None
         self._away_temperature = None
 
+        if auto_start:
+            self.start()
+
+    def start(self):
         self.register_telegram_received_cb(self._telegram_received_cb)
+        self.refresh_status()
+
+    def refresh_status(self):
         self._call_read_current_heating_status(run_from_init=True)
 
     def _telegram_received_cb(self, telegram):
@@ -122,7 +129,7 @@ class Climate(Device):
             async def send_control_floor_heating_status(cfhs__):
                 await cfhs__.send()
 
-            asyncio.ensure_future(send_control_floor_heating_status(cfhs_), loop=self._buspro.loop)
+            self._schedule(send_control_floor_heating_status(cfhs_))
 
     async def control_heating_status(self, floor_heating_status: ControlFloorHeatingStatus):
         self.register_telegram_received_cb(self._telegram_received_control_heating_status_cb, floor_heating_status)
@@ -140,7 +147,7 @@ class Climate(Device):
             rfhs.subnet_id, rfhs.device_id = self._device_address
             await rfhs.send()
 
-        asyncio.ensure_future(read_current_heating_status(), loop=self._buspro.loop)
+        self._schedule(read_current_heating_status())
 
     @property
     def unit_of_measurement(self):

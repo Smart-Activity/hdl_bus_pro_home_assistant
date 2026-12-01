@@ -18,7 +18,9 @@ from homeassistant.components.light import (
 from homeassistant.const import (CONF_NAME, CONF_DEVICES)
 from homeassistant.core import callback
 
-from ..buspro import DATA_BUSPRO
+from . import GATEWAY_ID, platform_gateways
+from .const import CONF_GATEWAY
+from .entity import BusproDeviceEntity
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -29,6 +31,7 @@ DEFAULT_DIMMABLE = True
 DEVICE_SCHEMA = vol.Schema({
     vol.Optional("running_time", default=DEFAULT_DEVICE_RUNNING_TIME): cv.positive_int,
     vol.Optional("dimmable", default=DEFAULT_DIMMABLE): cv.boolean,
+    vol.Optional(CONF_GATEWAY): GATEWAY_ID,
     vol.Required(CONF_NAME): cv.string,
 })
 
@@ -39,16 +42,17 @@ PLATFORM_SCHEMA = PLATFORM_SCHEMA.extend({
 
 
 # noinspection PyUnusedLocal
-async def async_setup_platform(hass, config, async_add_entites, discovery_info=None):
+async def async_setup_platform(hass, config, async_add_entities, discovery_info=None):
     """Set up Buspro light devices."""
     # noinspection PyUnresolvedReferences
     from .pybuspro.devices import Light
 
-    hdl = hass.data[DATA_BUSPRO].hdl
+    configs = config[CONF_DEVICES]
+    gateways = platform_gateways(hass, configs.values())
     devices = []
     platform_running_time = int(config["running_time"])
 
-    for address, device_config in config[CONF_DEVICES].items():
+    for (address, device_config), gateway in zip(configs.items(), gateways):
         name = device_config[CONF_NAME]
         device_running_time = int(device_config["running_time"])
         dimmable = bool(device_config["dimmable"])
@@ -63,24 +67,23 @@ async def async_setup_platform(hass, config, async_add_entites, discovery_info=N
         channel_number = int(address2[2])
         _LOGGER.debug("Adding light '{}' with address {} and channel number {}".format(name, device_address, channel_number))
 
-        light = Light(hdl, device_address, channel_number, name)
-        devices.append(BusproLight(hass, light, device_running_time, dimmable))
+        light = Light(gateway.hdl, device_address, channel_number, name, auto_start=False)
+        devices.append(BusproLight(gateway, light, device_running_time, dimmable))
 
-    async_add_entites(devices)
+    async_add_entities(devices)
 
 
 # noinspection PyAbstractClass
-class BusproLight(LightEntity):
+class BusproLight(BusproDeviceEntity, LightEntity):
     """Representation of a Buspro light."""
 
-    def __init__(self, hass, device, running_time, dimmable):
-        self._hass = hass
+    def __init__(self, gateway, device, running_time, dimmable):
+        self.bind_gateway(gateway)
         self._device = device
         self._running_time = running_time
         self._dimmable = dimmable
-        self._attr_color_mode = ColorMode.BRIGHTNESS
-        self._attr_supported_color_modes = {ColorMode.BRIGHTNESS}
-        self.async_register_callbacks()
+        self._attr_color_mode = ColorMode.BRIGHTNESS if dimmable else ColorMode.ONOFF
+        self._attr_supported_color_modes = {self._attr_color_mode}
 
     @callback
     def async_register_callbacks(self):
@@ -91,7 +94,7 @@ class BusproLight(LightEntity):
             """Call after device was updated."""
             self.async_write_ha_state()
 
-        self._device.register_device_updated_cb(after_update_callback)
+        self.register_device_callback(self._device, after_update_callback)
 
     @property
     def should_poll(self):
@@ -104,15 +107,11 @@ class BusproLight(LightEntity):
         return self._device.name
 
     @property
-    def available(self):
-        """Return True if entity is available."""
-        return self._hass.data[DATA_BUSPRO].connected
-
-    @property
     def brightness(self):
         """Return the brightness of the light."""
-        brightness = self._device.current_brightness / 100 * 255
-        return brightness
+        if self._dimmable:
+            return round(self._device.current_brightness / 100 * 255)
+        return None
 
     @property
     def is_on(self):
@@ -135,4 +134,4 @@ class BusproLight(LightEntity):
     @property
     def unique_id(self):
         """Return the unique id."""
-        return self._device.device_identifier
+        return self.gateway_unique_id(self._device.device_identifier)

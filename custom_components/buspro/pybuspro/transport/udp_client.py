@@ -1,79 +1,86 @@
+"""Share a local HDL receive port while routing traffic by gateway IP."""
 import asyncio
 import socket
+from weakref import WeakKeyDictionary
+
+
+class _Listener(asyncio.DatagramProtocol):
+    def __init__(self):
+        self.transport = None
+        self.clients = {}
+
+    def connection_made(self, transport):
+        self.transport = transport
+
+    def datagram_received(self, data, address):
+        client = self.clients.get(address[0])
+        if client is None and len(self.clients) == 1:
+            candidate = next(iter(self.clients.values()))
+            if candidate.buspro.allow_unmatched_sender():
+                client = candidate
+        if client is not None:
+            client.callback(data, address)
+
+    def error_received(self, exc):
+        for client in tuple(self.clients.values()):
+            client.buspro.logger.warning("HDL UDP error: %s", exc)
+
+
+class _Listeners:
+    def __init__(self):
+        self.lock = asyncio.Lock()
+        self.by_address = {}
 
 
 class UDPClient:
-
-    class UDPClientFactory(asyncio.DatagramProtocol):
-
-        def __init__(self, buspro, data_received_callback=None):
-            self.buspro = buspro
-            self.transport = None
-            self.data_received_callback = data_received_callback
-
-        def connection_made(self, transport):
-            self.transport = transport
-
-        def datagram_received(self, data, address):
-            if self.data_received_callback is not None:
-                self.data_received_callback(data, address)
-
-        def error_received(self, exc):
-            self.buspro.logger.warning('Error received: %s', exc)
-            pass
-
-        def connection_lost(self, exc):
-            self.buspro.logger.info('closing transport %s', exc)
-            pass
+    _by_loop = WeakKeyDictionary()
 
     def __init__(self, buspro, gateway_address_send_receive, callback):
         self.buspro = buspro
-        self._gateway_address_send, self._gateway_address_receive = gateway_address_send_receive
+        self._remote, self._local = gateway_address_send_receive
         self.callback = callback
-        self.transport = None
-
-    # def register_callback(self, callback):
-    #     self.callback = callback
-
-    def _data_received_callback(self, data, address):
-        self.callback(data, address)
-
-    def _create_multicast_sock(self):
-        try:
-            sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-            sock.setblocking(False)
-            sock.bind(self._gateway_address_receive)
-            sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_LOOP, 0)
-            return sock
-        except Exception as ex:
-            self.buspro.logger.warning("Could not connect to {}: {}".format(self._gateway_address_receive, ex))
-
-    async def _connect(self):
-        try:
-            udp_client_factory = \
-                UDPClient.UDPClientFactory(self.buspro, data_received_callback=self._data_received_callback)
-
-            sock = self._create_multicast_sock()
-            if sock is None:
-                self.buspro.logger.warning("Socket is None")
-                return
-
-            (transport, _) = await self.buspro.loop.create_datagram_endpoint(lambda: udp_client_factory, sock=sock)
-
-            self.transport = transport
-        except Exception as ex:
-            self.buspro.logger.warning("Could not create endpoint to {}: {}".format(self._gateway_address_receive, ex))
+        self._listener = None
+        self._remote_ip = None
 
     async def start(self):
-        await self._connect()
+        loop = self.buspro.loop
+        addresses = await loop.getaddrinfo(
+            *self._remote, family=socket.AF_INET, type=socket.SOCK_DGRAM
+        )
+        remote_ip = addresses[0][4][0]
+        listeners = self._by_loop.get(loop)
+        if listeners is None:
+            listeners = self._by_loop[loop] = _Listeners()
+
+        async with listeners.lock:
+            listener = listeners.by_address.get(self._local)
+            if listener is None:
+                _, listener = await loop.create_datagram_endpoint(
+                    _Listener, local_addr=self._local, family=socket.AF_INET
+                )
+                listeners.by_address[self._local] = listener
+            if remote_ip in listener.clients:
+                raise ValueError(f"HDL gateway {remote_ip}:{self._local[1]} is already connected")
+            listener.clients[remote_ip] = self
+            self._remote_ip = remote_ip
+            self._listener = listener
 
     async def stop(self):
-        if self.transport is not None:
-            self.transport.close()
+        if self._listener is None:
+            return
+
+        listeners = self._by_loop[self.buspro.loop]
+        async with listeners.lock:
+            listener = self._listener
+            listener.clients.pop(self._remote_ip)
+            self._listener = None
+            if not listener.clients:
+                listeners.by_address.pop(self._local)
+                listener.transport.close()
+                # Allow asyncio to release the socket before a config-entry reload.
+                await asyncio.sleep(0)
 
     async def send_message(self, message):
-        if self.transport is not None:
-            self.transport.sendto(message, self._gateway_address_send)
-        else:
-            self.buspro.logger.info("Could not send message. Transport is None.")
+        if self._listener is None:
+            raise OSError("HDL Buspro connection is closed")
+        self._listener.transport.sendto(message, (self._remote_ip, self._remote[1]))
