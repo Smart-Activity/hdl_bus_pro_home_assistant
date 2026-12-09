@@ -240,7 +240,7 @@ class BusproModule:
         return f"{self.gateway_id}:{legacy_id}"
 
     async def start(self, host, port):
-        self.hdl.gateway_address_send_receive = ((host, port), ("", port))
+        self.hdl.gateway_address_send_receive = ((host, port), ("0.0.0.0", port))
         try:
             await self.hdl.start(state_updater=False)
         except BaseException:

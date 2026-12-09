@@ -388,3 +388,24 @@ async def test_gateway_forms_render_and_validate_before_saving(hass, monkeypatch
     assert result["errors"] == {"base": "endpoint_exists"}
     result = await flow.async_step_user({**base, "host": " http://192.168.0.251/ "})
     assert result["data"] == {**base, "host": "192.168.0.251"}
+
+
+@pytest.mark.asyncio
+async def test_numeric_gateway_start_does_not_resolve_local_or_remote_host(hass, monkeypatch):
+    async def create_endpoint(factory, *, local_addr, family):
+        if local_addr[0] != "0.0.0.0":
+            # Reproduce the resolver error an empty bind hostname can cause.
+            raise socket.gaierror(-2, "Name does not resolve")
+        assert local_addr == ("0.0.0.0", 6000)
+        assert family == socket.AF_INET
+        transport = Mock()
+        protocol = factory()
+        protocol.connection_made(transport)
+        return transport, protocol
+
+    getaddrinfo = AsyncMock(side_effect=socket.gaierror(-2, "Name does not resolve"))
+    monkeypatch.setattr(hass.loop, "getaddrinfo", getaddrinfo)
+    monkeypatch.setattr(hass.loop, "create_datagram_endpoint", create_endpoint)
+    entry = add_entry(hass, "192.168.178.22", 6000, "default")
+    assert await async_setup_entry(hass, entry)
+    getaddrinfo.assert_not_awaited()

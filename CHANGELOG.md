@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## 0.3.1
+
+- Bind the UDP listener to an explicit IPv4 wildcard address. This avoids
+  resolving an empty bind hostname on Home Assistant hosts.
+
 ## 0.3.0
 
 - Fixed Home Assistant form serialization for gateway setup and reconfiguration.
