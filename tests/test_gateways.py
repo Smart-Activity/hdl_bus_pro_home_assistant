@@ -123,7 +123,7 @@ async def test_isolation_and_reload(hass):
     await asyncio.gather(async_setup_entry(hass, a), async_setup_entry(hass, b))
     with pytest.raises(HomeAssistantError, match="Specify gateway"):
         await add_lights(hass)
-    with pytest.raises(HomeAssistantError, match="Unknown HDL Buspro gateway"):
+    with pytest.raises(PlatformNotReady, match="enabled gateway IDs: default, wireless"):
         await add_lights(hass, gateway="missing")
     left = await add_lights(hass, gateway="default")
     right = await add_lights(hass, gateway="wireless")
@@ -283,6 +283,10 @@ async def test_home_assistant_loads_two_yaml_blocks_with_same_address(hass, tmp_
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": config_entries.SOURCE_RECONFIGURE, "entry_id": a.entry_id}
     )
+    from homeassistant.helpers.data_entry_flow import FlowManagerIndexView
+
+    form = FlowManagerIndexView(hass.config_entries.flow)._prepare_result_json(result)
+    assert {field["name"] for field in form["data_schema"]} == {"host", "port"}
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"], {"host": "127.0.0.1", "port": new_port}
     )
@@ -308,3 +312,79 @@ async def test_top_level_yaml_gateway_preserves_implicit_selection(hass):
     entity = await add_lights(hass)
     assert entity.available
     assert entity.unique_id == "(1, 7)-1"
+
+
+@pytest.mark.asyncio
+async def test_explicit_yaml_gateway_added_after_initial_setup(hass):
+    wired = add_entry(hass, "127.0.0.1", free_port(), "default")
+    await async_setup_entry(hass, wired)
+    with pytest.raises(PlatformNotReady, match="'draadloos'.*enabled gateway IDs: default"):
+        await add_lights(hass, gateway="draadloos")
+
+    payload = {
+        "gateway": "draadloos",
+        "address": [1, 7],
+        "operate_code": [4, 78],
+        "payload": [1, 100, 0, 3],
+    }
+    with pytest.raises(HomeAssistantError, match="'draadloos'.*enabled gateway IDs: default"):
+        await hass.services.async_call(DOMAIN, "send_message", payload, blocking=True)
+
+    wireless = add_entry(hass, "127.0.0.2", free_port(), "draadloos")
+    await async_setup_entry(hass, wireless)
+    entity = await add_lights(hass, gateway="draadloos")
+    assert entity.unique_id == "draadloos:(1, 7)-1"
+    assert entity.available
+
+
+@pytest.mark.asyncio
+async def test_saved_http_host_is_normalized_before_start(hass, monkeypatch):
+    from custom_components.buspro import BusproModule
+
+    start = AsyncMock(side_effect=socket.gaierror(-2, "Name does not resolve"))
+    monkeypatch.setattr(BusproModule, "start", start)
+    entry = add_entry(hass, " http://192.168.0.250/ ", 6000, "default")
+    with pytest.raises(ConfigEntryNotReady, match=r"default at 192\.168\.0\.250:6000"):
+        await async_setup_entry(hass, entry)
+    start.assert_awaited_once_with("192.168.0.250", 6000)
+
+
+@pytest.mark.parametrize("value", ["", "http://192.168.0.250:6000", "http://router/admin"])
+def test_invalid_gateway_host(value):
+    import voluptuous as vol
+    from custom_components.buspro.host import gateway_host
+
+    with pytest.raises(vol.Invalid):
+        gateway_host(value)
+
+
+@pytest.mark.asyncio
+async def test_gateway_forms_render_and_validate_before_saving(hass, monkeypatch):
+    from homeassistant.helpers.data_entry_flow import FlowManagerIndexView
+
+    add_entry(hass, "192.168.0.250", 6000, "default")
+    flow = ConfigFlow()
+    flow.hass = hass
+    flow.context = {"source": config_entries.SOURCE_USER}
+    flow.flow_id = "test"
+
+    async def resolve(host, port):
+        if host == "bedraad.local":
+            return "192.168.0.250"
+        if host == "unknown.local":
+            raise socket.gaierror(-2, "Name does not resolve")
+        return host
+
+    monkeypatch.setattr(flow, "_resolve", resolve)
+    view = FlowManagerIndexView(hass.config_entries.flow)
+    result = view._prepare_result_json(await flow.async_step_user())
+    assert {field["name"] for field in result["data_schema"]} == {"gateway", "host", "port"}
+
+    base = {"gateway": "draadloos", "port": 6000}
+    result = await flow.async_step_user({**base, "host": "unknown.local"})
+    assert result["errors"] == {"host": "cannot_resolve"}
+    assert view._prepare_result_json(result)["data_schema"]
+    result = await flow.async_step_user({**base, "host": "bedraad.local"})
+    assert result["errors"] == {"base": "endpoint_exists"}
+    result = await flow.async_step_user({**base, "host": " http://192.168.0.251/ "})
+    assert result["data"] == {**base, "host": "192.168.0.251"}

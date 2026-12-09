@@ -2,7 +2,14 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## 0.3.0
+
+- Fixed Home Assistant form serialization for gateway setup and reconfiguration.
+- Check address resolution and equivalent gateway endpoints before saving.
+- Normalize existing gateway addresses pasted as HTTP URLs.
+
+- Retry YAML platform setup when a selected gateway has yet to be added or
+  enabled, and list the enabled IDs in the retry message.
 
 - Added gateway IDs for all YAML entity platforms and Buspro services.
 - Added independent gateway reloads and sender-IP routing on shared UDP ports.

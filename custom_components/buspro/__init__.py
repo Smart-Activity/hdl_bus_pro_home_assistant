@@ -16,6 +16,7 @@ from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 
 from .const import CONF_GATEWAY, DEFAULT_GATEWAY, DOMAIN
+from .host import gateway_host
 from .pybuspro.buspro import Buspro
 
 _LOGGER = logging.getLogger(__name__)
@@ -61,7 +62,7 @@ SERVICE_BUSPRO_UNIVERSAL_SWITCH_SCHEMA = vol.Schema({
 
 CONFIG_SCHEMA = vol.Schema({
     DOMAIN: vol.Schema({
-        vol.Required(CONF_HOST): cv.string,
+        vol.Required(CONF_HOST): gateway_host,
         vol.Required(CONF_PORT): cv.port,
         vol.Optional(CONF_NAME, default=""): cv.string,
         vol.Optional(CONF_GATEWAY, default=DEFAULT_GATEWAY): GATEWAY_ID,
@@ -85,7 +86,7 @@ def configured_gateways(hass):
     return result
 
 
-def _select_gateway(hass, config):
+def _select_gateway(hass, config, *, wait_for_missing=False):
     configured = configured_gateways(hass)
     gateway_id = config.get(CONF_GATEWAY)
     if gateway_id is None:
@@ -95,7 +96,15 @@ def _select_gateway(hass, config):
             raise HomeAssistantError("Specify gateway when multiple HDL Buspro gateways are configured")
         gateway_id = next(iter(configured))
     if gateway_id not in configured:
-        raise HomeAssistantError(f"Unknown HDL Buspro gateway: {gateway_id}")
+        known_ids = ", ".join(sorted(configured)) or "none"
+        message = (
+            f"HDL Buspro gateway '{gateway_id}' is not configured "
+            f"(enabled gateway IDs: {known_ids}). Add or enable this gateway "
+            "in Devices & services, or correct the gateway ID in YAML"
+        )
+        if wait_for_missing:
+            raise PlatformNotReady(message)
+        raise HomeAssistantError(message)
     module = hass.data.get(DOMAIN, {}).get(gateway_id)
     if module is None or not module.connected:
         raise PlatformNotReady(f"Waiting for HDL Buspro gateway {gateway_id}")
@@ -104,7 +113,7 @@ def _select_gateway(hass, config):
 
 def platform_gateways(hass, devices):
     """Resolve all gateway references before constructing any devices."""
-    return [_select_gateway(hass, config) for config in devices]
+    return [_select_gateway(hass, config, wait_for_missing=True) for config in devices]
 
 
 async def async_setup(hass: HomeAssistant, config: dict):
@@ -118,7 +127,11 @@ async def async_setup(hass: HomeAssistant, config: dict):
     gateway_id = data[CONF_GATEWAY]
     entries = hass.config_entries.async_entries(DOMAIN)
     for entry in entries:
-        if (entry.data[CONF_HOST], entry.data[CONF_PORT]) == (data[CONF_HOST], data[CONF_PORT]):
+        try:
+            entry_host = gateway_host(entry.data[CONF_HOST])
+        except vol.Invalid:
+            entry_host = None
+        if (entry_host, entry.data[CONF_PORT]) == (data[CONF_HOST], data[CONF_PORT]):
             # An installed config entry owns this endpoint.
             return True
         if entry.data.get(CONF_GATEWAY, DEFAULT_GATEWAY) == gateway_id:
@@ -165,9 +178,20 @@ async def async_setup_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> b
         return False
 
     try:
-        await module.start(config_entry.data[CONF_HOST], config_entry.data[CONF_PORT])
+        host = gateway_host(config_entry.data[CONF_HOST])
+    except vol.Invalid as err:
+        raise ConfigEntryNotReady(
+            f"Invalid host for HDL Buspro gateway {gateway_id}. Use Reconfigure "
+            "to enter its IPv4 address and separate UDP port."
+        ) from err
+
+    port = config_entry.data[CONF_PORT]
+    try:
+        await module.start(host, port)
     except (OSError, ValueError) as err:
-        raise ConfigEntryNotReady(f"Could not start HDL Buspro gateway {gateway_id}: {err}") from err
+        raise ConfigEntryNotReady(
+            f"Could not start HDL Buspro gateway {gateway_id} at {host}:{port}: {err}"
+        ) from err
     return True
 
 

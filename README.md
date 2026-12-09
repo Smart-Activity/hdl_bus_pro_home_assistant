@@ -32,6 +32,12 @@ Restart Home Assistant.
 Go to **Settings → Devices & services → Add integration → HDL Buspro**.
 Enter the gateway ID, IP address and UDP port. Use **Reconfigure** on an
 existing gateway entry to change its IP address or port while keeping its ID.
+Use an IPv4 address or hostname in the host field and enter the UDP port
+separately. A host pasted as a bare HTTP or HTTPS URL is normalized before
+UDP setup. Home Assistant checks that the host resolves to IPv4 before saving
+and rejects duplicate IP/UDP port pairs, including hostname aliases. This
+check does not verify physical HDL traffic. Setup failures report the host
+and port used for the connection.
 
 ## Migrating to multiple gateways
 
@@ -59,6 +65,13 @@ Every light, cover, switch, sensor, binary sensor and climate entity accepts
 uses the same gateway. Use separate platform blocks when two gateways have
 the same address key. Separate blocks also let Home Assistant set up one
 gateway's entities while another block is waiting for its gateway.
+
+If a YAML block names a gateway ID that is missing or disabled, Home Assistant
+reports the enabled IDs and retries the block. Add or enable the gateway in
+**Devices & services**, or correct the YAML ID and restart. For example,
+`gateway: draadloos` requires an enabled gateway with that exact ID. An
+existing single gateway that migrated to `default` should be referenced as
+`gateway: default`.
 
 ```yaml
 light:

@@ -22,7 +22,10 @@
     "error": {
       "unknown": "An error occured.",
       "gateway_exists": "This gateway ID is already in use.",
-      "endpoint_exists": "This gateway address and port are already in use."
+      "endpoint_exists": "This gateway address and port are already in use.",
+      "invalid_gateway": "Use lowercase letters, digits, hyphens or underscores.",
+      "invalid_host": "Enter an IPv4 address or hostname and use the separate UDP port field.",
+      "cannot_resolve": "Home Assistant could not resolve this hostname. Check the spelling or use the gateway’s IPv4 address."
     },
     "abort": {
       "already_configured": "This gateway is already configured."

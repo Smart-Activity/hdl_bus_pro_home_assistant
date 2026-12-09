@@ -22,7 +22,10 @@
     "error": {
       "unknown": "En feil oppstod.",
       "gateway_exists": "Gateway-ID-en er allerede i bruk.",
-      "endpoint_exists": "Denne adressen og porten er allerede i bruk."
+      "endpoint_exists": "Denne adressen og porten er allerede i bruk.",
+      "invalid_gateway": "Bruk små bokstaver, tall, bindestrek eller understrek.",
+      "invalid_host": "Skriv inn et IPv4-adresse eller vertsnavn uten port.",
+      "cannot_resolve": "Vertsnavnet kan ikke slås opp. Kontroller det eller bruk gatewayens IPv4-adresse."
     },
     "abort": {
       "already_configured": "Gatewayen er allerede konfigurert."

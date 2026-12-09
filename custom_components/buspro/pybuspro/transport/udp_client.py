@@ -1,7 +1,19 @@
 """Share a local HDL receive port while routing traffic by gateway IP."""
 import asyncio
 import socket
+from ipaddress import IPv4Address
 from weakref import WeakKeyDictionary
+
+
+async def resolve_gateway_ip(loop, host, port):
+    """Resolve the IPv4 destination used by the UDP transport."""
+    try:
+        return str(IPv4Address(host))
+    except ValueError:
+        addresses = await loop.getaddrinfo(
+            host, port, family=socket.AF_INET, type=socket.SOCK_DGRAM
+        )
+        return addresses[0][4][0]
 
 
 class _Listener(asyncio.DatagramProtocol):
@@ -44,10 +56,7 @@ class UDPClient:
 
     async def start(self):
         loop = self.buspro.loop
-        addresses = await loop.getaddrinfo(
-            *self._remote, family=socket.AF_INET, type=socket.SOCK_DGRAM
-        )
-        remote_ip = addresses[0][4][0]
+        remote_ip = await resolve_gateway_ip(loop, *self._remote)
         listeners = self._by_loop.get(loop)
         if listeners is None:
             listeners = self._by_loop[loop] = _Listeners()
